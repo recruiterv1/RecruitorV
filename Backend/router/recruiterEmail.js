@@ -468,6 +468,24 @@ router.post('/fetch-inbox', isLoggedIn, requireInboxAccess, async (req, res) => 
 
     let added = 0;
     for (const reply of replies) {
+      // Forwarded mail addressed to a user's @recruiterv.com address.
+      if (reply.directTo) {
+        const attachments = [];
+        for (const f of reply.files) {
+          if (!f.content || f.content.length > MAX_ATTACH_BYTES) continue;
+          try { attachments.push(await storeAttachment(f.content, f.filename, f.contentType)); }
+          catch (e) { console.warn('fetch-inbox: attachment not stored:', f.filename, e.message); }
+        }
+        for (const to of reply.directTo) {
+          const stored = await deliverInbound({
+            toAddress: to, fromAddr: reply.from, fromName: reply.fromName, subject: reply.subject,
+            htmlBody: reply.body, messageId: reply.messageId, attachments,
+          });
+          if (stored) added++;
+        }
+        continue;
+      }
+
       const entry = idMap[reply.recruiterId.toLowerCase()];
       if (!entry) { console.log('fetch-inbox: no doc for id', reply.recruiterId); continue; }
       const { doc } = entry;
