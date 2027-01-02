@@ -1,13 +1,6 @@
 const { db } = require('../router/firebase_ad');
 const emails = db.collection('recruiter_emails');
 
-const getRecruiterSenderEmail = (name) => {
-  const parts = (name || '').trim().split(/\s+/);
-  const first = (parts[0] || 'recruiter').toLowerCase().replace(/[^a-z0-9]/g, '');
-  const last  = (parts[1] || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-  return last ? `${first}.${last}@recruiterv.com` : `${first}@recruiterv.com`;
-};
-
 const createEmail = async (data) => {
   const ref = emails.doc();
   const doc = { id: ref.id, ...data, createdAt: new Date() };
@@ -48,4 +41,4 @@ const findEmailsByRecruiterAddress = async (toAddress) => {
   return !snap.empty;
 };
 
-module.exports = { createEmail, getEmailsByFolder, getEmailById, updateEmail, deleteEmail, getRecruiterSenderEmail };
+module.exports = { createEmail, getEmailsByFolder, getEmailById, updateEmail, deleteEmail };
