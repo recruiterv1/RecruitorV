@@ -9,6 +9,7 @@ const clientspocF = require('../model_fire/clientspocF');
 const coachF = require('../model_fire/coachF');
 const expertF = require('../model_fire/expertF');
 const emailModel = require('../model_fire/recruiterEmailF');
+const platformAddress = require('../utils/platformAddress');
 const multer = require('multer');
 const axios = require('axios');
 const { v4: uuidv4 } = require('uuid');
@@ -54,18 +55,11 @@ const isLoggedIn = async (req, res, next) => {
 //   ownerEmail  — key used to store/retrieve emails in Firestore
 //   senderEmail — Brevo "from" address (must be verified domain)
 //   replyTo     — address replies go to (null for recruiters, real email for others)
-const getSenderEmailForRecruiter = (name) => {
-  const parts = (name || '').trim().split(/\s+/);
-  const first = (parts[0] || 'recruiter').toLowerCase().replace(/[^a-z0-9]/g, '');
-  const last  = (parts[1] || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-  return last ? `${first}.${last}@recruiterv.com` : `${first}@recruiterv.com`;
-};
-
 const resolveUser = async (loginEmail) => {
   // 1. Recruiter
   const rec = (await recruiterF.findRecruiterByEmail(loginEmail)) || (await googleF.findByEmail(loginEmail));
   if (rec) {
-    const senderEmail = getSenderEmailForRecruiter(rec.name);
+    const senderEmail = await platformAddress.addressFor(db, { id: rec.id, name: rec.name, email: loginEmail });
     // replyTo = tagged Gmail address for polling; displayEmail = @recruiterv.com shown in UI
     return { id: rec.id, name: rec.name, phone: rec.phone || rec.mobile || rec.mob || rec.contact || '', role: 'recruiter', ownerEmail: senderEmail, senderEmail, senderName: rec.name, replyTo: `recruiterv.replies+${rec.id}@gmail.com`, displayEmail: senderEmail };
   }
@@ -75,7 +69,7 @@ const resolveUser = async (loginEmail) => {
   if (spoc) {
     const rc = (spoc.roleCategory || spoc.role || '').toLowerCase();
     if (rc === 'vendor') {
-      const vendorEmail = getSenderEmailForRecruiter(spoc.name);
+      const vendorEmail = await platformAddress.addressFor(db, { id: spoc.id, name: spoc.name, email: loginEmail });
       return { id: spoc.id, name: spoc.name, phone: spoc.phone || spoc.mobile || spoc.mob || spoc.contact || '', role: 'vendor', ownerEmail: vendorEmail, senderEmail: 'noreply@recruiterv.com', senderName: spoc.name, replyTo: `recruiterv.replies+${spoc.id}@gmail.com`, displayEmail: vendorEmail };
     }
     return { id: spoc.id, name: spoc.name, phone: spoc.phone || spoc.mobile || spoc.mob || spoc.contact || '', role: 'clientspoc', ownerEmail: loginEmail.toLowerCase(), senderEmail: 'noreply@recruiterv.com', senderName: spoc.name, replyTo: loginEmail.toLowerCase() };
@@ -84,14 +78,14 @@ const resolveUser = async (loginEmail) => {
   // 3. Coach
   const coach = await coachF.findCoachByEmail(loginEmail);
   if (coach) {
-    const coachEmail = getSenderEmailForRecruiter(coach.name);
+    const coachEmail = await platformAddress.addressFor(db, { id: coach.id, name: coach.name, email: loginEmail });
     return { id: coach.id, name: coach.name, phone: coach.phone || coach.mobile || coach.mob || coach.contact || '', role: 'coach', ownerEmail: coachEmail, senderEmail: 'noreply@recruiterv.com', senderName: coach.name, replyTo: `recruiterv.replies+${coach.id}@gmail.com`, displayEmail: coachEmail };
   }
 
   // 4. Expert
   const expert = await expertF.findExpertByEmail(loginEmail);
   if (expert) {
-    const expertEmail = getSenderEmailForRecruiter(expert.name);
+    const expertEmail = await platformAddress.addressFor(db, { id: expert.id, name: expert.name, email: loginEmail });
     return { id: expert.id, name: expert.name, phone: expert.phone || expert.mobile || expert.mob || expert.contact || '', role: 'expert', ownerEmail: expertEmail, senderEmail: 'noreply@recruiterv.com', senderName: expert.name, replyTo: `recruiterv.replies+${expert.id}@gmail.com`, displayEmail: expertEmail };
   }
 
@@ -490,8 +484,8 @@ router.post('/fetch-inbox', isLoggedIn, requireInboxAccess, async (req, res) => 
       if (!entry) { console.log('fetch-inbox: no doc for id', reply.recruiterId); continue; }
       const { doc } = entry;
       const data = doc.data();
-      // All roles use derived @recruiterv.com address (same as resolveUser)
-      const ownerEmail = getSenderEmailForRecruiter(data.name);
+      // Same address resolveUser gives this account
+      const ownerEmail = await platformAddress.addressFor(db, { id: doc.id, name: data.name, email: data.email });
       if (!ownerEmail) continue;
       await emailModel.createEmail({
         ownerId: doc.id, ownerEmail, folder: 'inbox',
@@ -529,25 +523,10 @@ const deliverInbound = async ({ toAddress, fromAddr, fromName, subject, htmlBody
     return true;
   };
 
-  // Match a derived @recruiterv.com address across recruiter / coach / expert.
-  // (Previously only recruiter_db was searched, so mail to a coach's or expert's
-  //  @recruiterv.com address was silently dropped.)
+  // Each address belongs to exactly one person (see utils/platformAddress).
   const matchDerived = async (wanted) => {
-    const cols = [
-      { snap: await db.collection('recruiter_db').get() },
-      { snap: await db.collection('coach_db').get() },
-      { snap: await db.collection('expert_db').get() },
-    ];
-    for (const { snap } of cols) {
-      for (const doc of snap.docs) {
-        const d = doc.data();
-        if (d.isVerified === false) continue;
-        if (getSenderEmailForRecruiter(d.name) === wanted) {
-          return store(doc.id, wanted, d.name);
-        }
-      }
-    }
-    return false;
+    const owner = await platformAddress.ownerOf(db, wanted);
+    return owner ? store(owner.ownerId, wanted, owner.name) : false;
   };
 
   // Reply-threading alias: atul.kumar@inbound.recruiterv.com → atul.kumar@recruiterv.com

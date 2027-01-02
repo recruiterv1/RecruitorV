@@ -15,6 +15,7 @@ const positionAccess = require('../model_fire/positionAccessF')
 const notificationModel = require('../model_fire/notificationF')
 const clientspocModel = require('../model_fire/clientspocF')
 const emailModel = require('../model_fire/recruiterEmailF')
+const platformAddress = require('../utils/platformAddress')
 const { SENDER, sendEmail, sendEmailFull, renderEmail } = require('../utils/email');
 const { sendPushToEmails } = require('../utils/push');
 const { TEMPLATE_MAP, substitute } = require('../utils/emailTemplates');
@@ -943,7 +944,7 @@ let {
         });
 
         // Store a copy in the submitter's Inbox → Sent (ownerEmail = derived @recruiterv.com).
-        const senderAddr = emailModel.getRecruiterSenderEmail(news.name);
+        const senderAddr = await platformAddress.addressFor(require('./firebase_ad').db, { id: news.id, name: news.name, email: news.email });
         await emailModel.createEmail({
           ownerId: news.id,
           ownerEmail: senderAddr,
